@@ -154,7 +154,7 @@ fn cmd_models() -> Result<(), Failure> {
     let db = vector_suite::models::db();
     println!("{} entries ({})", db.devices.len(), db.schema);
     println!("extracted from ATK V HUB 2.3.75 — identity only, no protocol, no writes\n");
-    println!("{:<7} {:<7} {:<7} {:<4} {:<8} {}", "vid", "pid", "usageP", "usg", "family", "label");
+    println!("{:<7} {:<7} {:<7} {:<4} {:<8} label", "vid", "pid", "usageP", "usg", "family");
     for entry in &db.devices {
         println!(
             "{:04X}    {:04X}    {:04X}    {:<4} {:<8} {}",
