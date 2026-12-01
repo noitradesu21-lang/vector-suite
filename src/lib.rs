@@ -8,10 +8,10 @@
 
 pub mod atk;
 pub mod audit;
+pub mod backend;
 pub mod devices;
 pub mod diag;
 pub mod hid;
-pub mod hidraw;
 pub mod layout;
 pub mod models;
 pub mod profile;

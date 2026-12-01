@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use vector_suite::audit;
-use vector_suite::devices::{classify, sim_keyboard_blob, sim_mouse_blob, Device, Kind, Snapshot};
+use vector_suite::devices::{classify, sim_keyboard_blob, sim_mouse_blob, Device, Snapshot};
 use vector_suite::diag;
-use vector_suite::hid::{self, SimDevice};
+use vector_suite::hid::SimDevice;
 use vector_suite::layout::Value;
 use vector_suite::profile::{self, ApplyError, KeyboardProfile, MouseProfile, Profile};
 
@@ -41,7 +41,9 @@ USAGE:
     vector audit <capture>          claim audit only
     vector diff <a.json> <b.json>   field-level diff between two profiles
     vector snapshot <capture.json>  print a saved snapshot's decoded fields
-    vector probe --path <node>      read-only ATK handshake against a hidraw node
+    vector monitor --path <node>    measure report interval/rate of ANY HID device
+    vector reports --path <node>    dump raw input reports (hex) from any HID device
+    vector probe --path <node>      read-only ATK handshake (only devices from that table)
     vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
@@ -114,6 +116,20 @@ fn run(args: &[String]) -> Result<(), Failure> {
             };
             cmd_probe(&path, dialect)
         }
+        "monitor" => {
+            let path = need_path(args)?;
+            let seconds = flag_value(args, "--seconds")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(10);
+            cmd_monitor(&path, seconds)
+        }
+        "reports" => {
+            let path = need_path(args)?;
+            let count = flag_value(args, "--count")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(5);
+            cmd_reports(&path, count)
+        }
         "models" => cmd_models(),
         "capture-template" => {
             say!("# timestamp_us device hex-report");
@@ -135,6 +151,13 @@ fn hold_window_open() {
     }
 }
 
+fn need_path(args: &[String]) -> Result<String, Failure> {
+    flag_value(args, "--path")
+        .map(str::to_string)
+        .or_else(|| args.get(1).filter(|a| a.starts_with('/') || a.contains("hid")).cloned())
+        .ok_or_else(|| Failure::Usage("this command needs --path <hid node>".to_string()))
+}
+
 fn require_arg(args: &[String], index: usize) -> Result<&str, Failure> {
     args.get(index)
         .map(String::as_str)
@@ -147,42 +170,118 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 }
 
 fn cmd_devices() -> Result<(), Failure> {
-    let nodes = hid::enumerate();
+    let nodes = vector_suite::backend::enumerate().map_err(Failure::Io)?;
     if nodes.is_empty() {
-        say!("No HID nodes found.");
-        say!("On Linux this reads /sys/class/hidraw; a Windows/macOS backend is not wired up yet.");
-        say!("Run `vector demo` for the simulated pair.");
+        say!("No HID nodes found. Plug a device in and re-run.");
         return Ok(());
     }
-    say!("{:<14} {:>6} {:>6}  {:<10} {:<28} writable", "node", "vid", "pid", "kind", "product");
+    say!(
+        "{:<28} {:>6} {:>6} {:>9} {:<9} {:<26} model",
+        "path",
+        "vid",
+        "pid",
+        "usagePage",
+        "usage",
+        "product"
+    );
     for node in &nodes {
         let entry = classify(node.vid, node.pid);
-        let kind = entry.map(|e| e.kind).unwrap_or(Kind::Unknown);
         let table = vector_suite::models::lookup(node.vid, node.pid);
         let product = entry
             .map(|e| e.product.to_string())
-            .or_else(|| table.map(|t| t.label()))
-            .or_else(|| node.name.clone())
+            .or_else(|| node.product.clone())
+            .or_else(|| node.manufacturer.clone())
             .unwrap_or_default();
-        let writable = if kind == Kind::Unknown { "read-only (unknown PID)" } else { "read-only (no verified firmware)" };
+        let model = table
+            .map(|t| format!("{} ({})", t.label(), t.family()))
+            .unwrap_or_else(|| "-".to_string());
         say!(
-            "{:<14} {:04x}   {:04x}   {:<10} {:<28} {}",
-            node.path,
+            "{:<28} {:04x}   {:04x}   {:>9} {:<9} {:<26} {}",
+            shorten(&node.path, 28),
             node.vid,
             node.pid,
-            kind.as_str(),
-            product,
-            writable
+            node.usage_page.unwrap_or(0),
+            node.usage.unwrap_or(0),
+            shorten(&product, 26),
+            model
         );
+    }
+    say!("");
+    say!("Nothing here is writable yet: no firmware layout has been captured (R15).");
+    say!("`vector monitor --path <node>` measures any device without a vendor protocol.");
+    Ok(())
+}
+
+fn shorten(text: &str, width: usize) -> String {
+    let mut out: String = text.chars().take(width).collect();
+    if text.chars().count() > width {
+        out.pop();
+        out.push('…');
+    }
+    out
+}
+
+fn cmd_monitor(path: &str, seconds: u64) -> Result<(), Failure> {
+    use vector_suite::atk::Line;
+    use vector_suite::diag;
+
+    let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
+    say!("measuring {path} for {seconds}s — move the mouse or type now");
+    let started = std::time::Instant::now();
+    let mut samples: Vec<diag::Sample> = Vec::new();
+    while started.elapsed().as_secs() < seconds {
+        match line.recv(200) {
+            Ok(Some(report)) => {
+                samples.push(diag::Sample {
+                    at_us: started.elapsed().as_micros() as u64,
+                    device: "device".to_string(),
+                    report,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => return Err(Failure::Io(format!("{path}: {e}"))),
+        }
+    }
+    if samples.len() < 3 {
+        say!("Only {} report(s) arrived. A device sends input reports only while it is", samples.len());
+        say!("being used — move the mouse across the pad or hold a key, then retry.");
+        return Ok(());
+    }
+    let stats = diag::analyze(&samples);
+    print_stats(&stats);
+    say!("reports captured: {} (measured, not claimed)", samples.len());
+    Ok(())
+}
+
+fn cmd_reports(path: &str, count: usize) -> Result<(), Failure> {
+    use vector_suite::atk::Line;
+
+    let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
+    say!("dumping {count} input report(s) from {path} — use the device now");
+    let mut seen = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while seen < count && std::time::Instant::now() < deadline {
+        match line.recv(200) {
+            Ok(Some(report)) => {
+                seen += 1;
+                let hex: Vec<String> = report.iter().map(|b| format!("{b:02x}")).collect();
+                say!("{:>3}  {}", seen, hex.join(" "));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(Failure::Io(format!("{path}: {e}"))),
+        }
+    }
+    if seen == 0 {
+        say!("no reports captured; the device only speaks while it is in use");
     }
     Ok(())
 }
 
 fn cmd_probe(path: &str, only: Option<vector_suite::atk::Dialect>) -> Result<(), Failure> {
     use vector_suite::atk::{Client, Dialect, MouseConfig};
-    use vector_suite::hidraw::HidRaw;
+    use vector_suite::backend::HidLine;
 
-    let line = HidRaw::open(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    let line = HidLine::open(path).map_err(Failure::Io)?;
     say!("opened {path} (read-only: this command never sends a setter)");
     let mut client = Client::new(line).with_timeout(900);
 

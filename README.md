@@ -9,9 +9,24 @@ cargo build --release
 cargo test
 ./target/release/vector demo            # simulated pair, full workflow
 ./target/release/vector devices         # real HID enumeration (Linux, sysfs)
+./target/release/vector devices                        # any HID device, any OS
+./target/release/vector monitor --path /dev/hidraw3    # measure real report rate
+./target/release/vector reports --path /dev/hidraw3    # dump raw input reports
 ./target/release/vector measure capture.txt
 sudo ./target/release/vector probe --path /dev/hidraw3   # read-only ATK handshake
 ```
+
+## Using it with a device nobody has documented
+
+`vector devices`, `vector monitor` and `vector reports` need no vendor protocol —
+they work on any HID node on any OS. That is enough to:
+
+- see what a mouse or keyboard actually presents (VID/PID, usage page, usage, product)
+- measure its real report interval distribution instead of trusting "8000 Hz"
+- dump raw input reports as hex, which is the raw material for a protocol write-up
+
+Configuration read/write still requires per-device protocol knowledge, which is
+what `protocol/` exists to record.
 
 ## Running on Windows
 
@@ -37,7 +52,8 @@ folder and run it with a command:
 
 | Area | State |
 |---|---|
-| HID enumeration | real, read-only, Linux `/sys/class/hidraw` (no libudev dep) |
+| HID enumeration | real and cross-platform via hidapi: Windows HID API, macOS IOKit, Linux hidraw |
+| Live measurement | real on any HID device, no vendor protocol needed: `vector monitor` |
 | Config blob model | real: fixed-offset layout, CRC16-CCITT, unknown bytes preserved |
 | Snapshot / restore | real, JSON, byte-exact |
 | Unified profile + diff | real |
@@ -48,7 +64,7 @@ folder and run it with a command:
 | Diagnostics | real: interval histogram, median/p99, gap detection from captures |
 | Claim audit | real: measured vs claimed, "not verified" when we cannot measure |
 | Writing to shipping hardware | **refused by design** — no verified firmware layout yet |
-| Windows/macOS HID backend | not wired (the `Line` trait is the seam; Linux hidraw works) |
+| Windows/macOS HID backend | wired through hidapi; verified by CI on windows-latest and macos-latest |
 
 ## Why writes are refused
 
