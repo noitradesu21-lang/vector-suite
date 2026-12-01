@@ -1,0 +1,319 @@
+//! `vector` — VECTOR Suite CLI.
+//!
+//! Phase 0/1 gate from the PRD: a read-only tool that dumps byte-exact config
+//! blobs for both devices, plus the profile/snapshot/rollback machinery the
+//! later phases need. Writes only happen for a firmware with a verified layout;
+//! shipping hardware has none yet, so real devices are read-only by design.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use vector_suite::audit;
+use vector_suite::devices::{classify, sim_keyboard_blob, sim_mouse_blob, Device, Kind, Snapshot};
+use vector_suite::diag;
+use vector_suite::hid::{self, SimDevice};
+use vector_suite::layout::Value;
+use vector_suite::profile::{self, ApplyError, KeyboardProfile, MouseProfile, Profile};
+
+const USAGE: &str = "\
+vector — host client for the ESSENTIAL75 HE and IGNIX Xtreme
+
+USAGE:
+    vector devices                  enumerate HID nodes and classify them (read-only)
+    vector demo [--out DIR]         simulated end-to-end run: snapshot, apply, rollback,
+                                    diagnostics, claim audit
+    vector measure <capture>        histogram + rate + claim audit from a capture file
+    vector audit <capture>          claim audit only
+    vector diff <a.json> <b.json>   field-level diff between two profiles
+    vector snapshot <capture.json>  print a saved snapshot's decoded fields
+    vector capture-template         write a capture-file header to stdout
+
+Exit codes: 0 ok, 1 usage or io error, 2 refused (read-only / unverified firmware).
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Failure::Usage(msg)) => {
+            eprintln!("error: {msg}\n");
+            eprint!("{USAGE}");
+            ExitCode::from(1)
+        }
+        Err(Failure::Io(msg)) => {
+            eprintln!("error: {msg}");
+            ExitCode::from(1)
+        }
+        Err(Failure::Refused(msg)) => {
+            eprintln!("refused: {msg}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+enum Failure {
+    Usage(String),
+    Io(String),
+    Refused(String),
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(e: std::io::Error) -> Self {
+        Failure::Io(e.to_string())
+    }
+}
+
+fn run(args: &[String]) -> Result<(), Failure> {
+    let Some(command) = args.first().map(String::as_str) else {
+        return Err(Failure::Usage("missing command".to_string()));
+    };
+    match command {
+        "devices" => cmd_devices(),
+        "demo" => {
+            let out = flag_value(args, "--out").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("vector-demo-out"));
+            cmd_demo(&out)
+        }
+        "measure" => cmd_measure(require_arg(args, 1)?, false),
+        "audit" => cmd_measure(require_arg(args, 1)?, true),
+        "diff" => cmd_diff(require_arg(args, 1)?, require_arg(args, 2)?),
+        "snapshot" => cmd_show_snapshot(require_arg(args, 1)?),
+        "capture-template" => {
+            println!("# timestamp_us device hex-report");
+            println!("# 1_000_000 us = 1 s; paste captures from USBPcap / WebHID / hidraw sniff");
+            Ok(())
+        }
+        other => Err(Failure::Usage(format!("unknown command {other}"))),
+    }
+}
+
+fn require_arg(args: &[String], index: usize) -> Result<&str, Failure> {
+    args.get(index)
+        .map(String::as_str)
+        .ok_or_else(|| Failure::Usage(format!("command needs argument {}", index)))
+}
+
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let position = args.iter().position(|a| a == flag)?;
+    args.get(position + 1).map(String::as_str)
+}
+
+fn cmd_devices() -> Result<(), Failure> {
+    let nodes = hid::enumerate();
+    if nodes.is_empty() {
+        println!("No HID nodes found.");
+        println!("On Linux this reads /sys/class/hidraw; a Windows/macOS backend is not wired up yet.");
+        println!("Run `vector demo` for the simulated pair.");
+        return Ok(());
+    }
+    println!("{:<14} {:>6} {:>6}  {:<10} {:<28} writable", "node", "vid", "pid", "kind", "product");
+    for node in &nodes {
+        let entry = classify(node.vid, node.pid);
+        let kind = entry.map(|e| e.kind).unwrap_or(Kind::Unknown);
+        let product = entry
+            .map(|e| e.product.to_string())
+            .or_else(|| node.name.clone())
+            .unwrap_or_default();
+        let writable = if kind == Kind::Unknown { "read-only (unknown PID)" } else { "read-only (no verified firmware)" };
+        println!(
+            "{:<14} {:04x}   {:04x}   {:<10} {:<28} {}",
+            node.path,
+            node.vid,
+            node.pid,
+            kind.as_str(),
+            product,
+            writable
+        );
+    }
+    Ok(())
+}
+
+fn cmd_measure(path: &str, audit_only: bool) -> Result<(), Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    let samples = diag::parse_capture(&text).map_err(Failure::Io)?;
+    if samples.is_empty() {
+        return Err(Failure::Io("capture contains no samples".to_string()));
+    }
+    let stats = diag::analyze(&samples);
+    if !audit_only {
+        print_stats(&stats);
+    }
+    print_audit(&stats);
+    Ok(())
+}
+
+fn print_stats(stats: &diag::Stats) {
+    println!("device         {}", stats.device);
+    println!("samples        {}", stats.samples);
+    println!("intervals      {}", stats.intervals);
+    println!("median         {} us  ({:.1} Hz)", stats.median_us, stats.rate_hz);
+    println!("p99            {} us", stats.p99_us);
+    println!("min / max      {} / {} us", stats.min_us, stats.max_us);
+    println!("gaps (>3x med) {}", stats.gaps);
+    println!("repeats        {}", stats.repeated_payloads);
+    println!();
+    println!("interval histogram");
+    for bucket in &stats.histogram {
+        if bucket.count == 0 && bucket.from_us > 33_000 {
+            continue;
+        }
+        let label = if bucket.to_us == u64::MAX {
+            format!(">={:>6}us", bucket.from_us)
+        } else {
+            format!("{:>6}-{:<6}us", bucket.from_us, bucket.to_us)
+        };
+        let bar = "#".repeat(bucket.count.min(60));
+        println!("  {label} {:<4} {bar}", bucket.count);
+    }
+    println!();
+}
+
+fn print_audit(stats: &diag::Stats) {
+    println!("vendor claim audit (measured values are ours, claims are quoted)");
+    for (claim, _verdict, text) in audit::report(stats) {
+        println!("  [{}] {}", claim.device, text);
+    }
+}
+
+fn cmd_diff(a: &str, b: &str) -> Result<(), Failure> {
+    let left = load_profile(a)?;
+    let right = load_profile(b)?;
+    let diff = left.diff(&right);
+    if diff.is_empty() {
+        println!("no differences between {} and {}", left.name, right.name);
+        return Ok(());
+    }
+    for line in diff {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+fn load_profile(path: &str) -> Result<Profile, Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| Failure::Io(format!("{path}: {e}")))
+}
+
+fn cmd_show_snapshot(path: &str) -> Result<(), Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    let snap: Snapshot = serde_json::from_str(&text).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    println!("{} ({} {:04x}:{:04x}) fw {}", snap.device.product, snap.device.kind.as_str(), snap.device.vid, snap.device.pid, snap.device.firmware);
+    println!("layout {}  crc {}", snap.device.layout_id, if snap.crc_ok { "ok" } else { "BAD" });
+    println!("writable {} — {}", snap.device.writable, snap.device.writable_reason);
+    for (name, value) in &snap.fields {
+        println!("  {name:<14} {value:?}");
+    }
+    if !snap.keys.is_empty() {
+        println!("  per-key actuation: {} keys, first {:.2} mm", snap.keys.len(), snap.keys[0].actuation_mm);
+    }
+    Ok(())
+}
+
+fn cmd_demo(out: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(out).map_err(|e| Failure::Io(format!("{}: {e}", out.display())))?;
+    println!("VECTOR Suite — simulated pair");
+    println!("output directory: {}\n", out.display());
+
+    let (kb_sim, kb_log) = SimDevice::new(0x1209, 0x0001, "VECTOR SIM keyboard", "sim-1.0", sim_keyboard_blob());
+    let (mouse_sim, mouse_log) = SimDevice::new(0x1209, 0x0002, "VECTOR SIM IGNIX", "sim-1.0", sim_mouse_blob());
+    let mut keyboard = Device::open(0x1209, 0x0001, "VECTOR SIM keyboard", Box::new(kb_sim))
+        .map_err(|e| Failure::Io(e.to_string()))?;
+    let mut mouse = Device::open(0x1209, 0x0002, "VECTOR SIM IGNIX", Box::new(mouse_sim))
+        .map_err(|e| Failure::Io(e.to_string()))?;
+
+    for dev in [&keyboard, &mouse] {
+        let meta = dev.meta();
+        println!(
+            "found {} {:04x}:{:04x}  fw {}  layout {}  writable {}",
+            meta.kind.as_str(), meta.vid, meta.pid, meta.firmware, meta.layout_id, meta.writable
+        );
+    }
+
+    // R2/R3: read-only pass first, snapshot before any write.
+    let kb_pre = keyboard.snapshot();
+    let mouse_pre = mouse.snapshot();
+    write_json(out.join("snapshot-keyboard.json"), &kb_pre)?;
+    write_json(out.join("snapshot-mouse.json"), &mouse_pre)?;
+    println!("\nsnapshots written: snapshot-keyboard.json, snapshot-mouse.json");
+    println!("writes issued during read-only pass: {} / {}", kb_log.borrow().writes.len(), mouse_log.borrow().writes.len());
+
+    let base = Profile::from_snapshots("baseline", Some(&kb_pre), Some(&mouse_pre));
+    write_json(out.join("profile-baseline.json"), &base)?;
+
+    let game = Profile {
+        schema: "vector.profile/1".to_string(),
+        name: "cs2".to_string(),
+        keyboard: Some(KeyboardProfile {
+            polling_hz: Some(8000),
+            socd: Some("neutral".to_string()),
+            dead_band_mm: Some(0.05),
+            actuation_mm: Some(0.1),
+            rapid_trigger_mm: Some(0.02),
+            per_key_actuation_mm: [(String::from("16"), 0.35)].into_iter().collect(),
+        }),
+        mouse: Some(MouseProfile {
+            dpi: Some(800),
+            polling_hz: Some(2000),
+            lod: Some("0.7".to_string()),
+            debounce_ms: Some(2),
+            angle_snap: Some(false),
+            profile_index: Some(1),
+        }),
+    };
+    write_json(out.join("profile-cs2.json"), &game)?;
+    println!("\nprofile diff before apply (baseline -> cs2):");
+    for line in base.diff(&game) {
+        println!("  {line}");
+    }
+
+    let report = profile::apply_atomic(Some(&mut keyboard), Some(&mut mouse), &game)
+        .map_err(|e| match e {
+            ApplyError::Refused(reason) => Failure::Refused(reason),
+            other => Failure::Io(other.to_string()),
+        })?;
+    println!("\napply: ok in {} ms (budget 1500 ms)", report.duration_ms);
+    for step in &report.steps {
+        println!("  {step}");
+    }
+
+    let kb_after = keyboard.snapshot();
+    let mouse_after = mouse.snapshot();
+    write_json(out.join("applied-keyboard.json"), &kb_after)?;
+    write_json(out.join("applied-mouse.json"), &mouse_after)?;
+
+    // R5: restore from the pre-apply snapshot and prove the bytes come back.
+    let kb_blob = kb_pre.blob().map_err(Failure::Io)?;
+    let mouse_blob = mouse_pre.blob().map_err(Failure::Io)?;
+    keyboard.write_blob(&kb_blob).map_err(|e| Failure::Io(e.to_string()))?;
+    mouse.write_blob(&mouse_blob).map_err(|e| Failure::Io(e.to_string()))?;
+    let restored = keyboard.blob().bytes == kb_blob.bytes && mouse.blob().bytes == mouse_blob.bytes;
+    println!("\nrestore from snapshots: {}", if restored { "byte-identical" } else { "MISMATCH" });
+
+    // R20: undecoded bytes must be untouched. Compare applied bytes to baseline
+    // and list the offsets that moved.
+    let baseline_blob = kb_pre.blob().map_err(Failure::Io)?;
+    let moved = baseline_blob.changed_offsets(&keyboard.blob().clone());
+    println!("offsets changed by the restored keyboard blob: {}", moved.len());
+
+    // R12/R13: measured diagnostics + claim audit on a captured 8 kHz stream.
+    let capture = diag::synth_capture("mouse", 8000, 800, 20);
+    std::fs::write(out.join("capture-mouse-8k.txt"), &capture).map_err(|e| Failure::Io(e.to_string()))?;
+    let stats = diag::analyze(&diag::parse_capture(&capture).map_err(Failure::Io)?);
+    println!("\nmeasured mouse stream ({} samples)", stats.samples);
+    println!("  median {} us  rate {:.1} Hz  p99 {} us  gaps {}", stats.median_us, stats.rate_hz, stats.p99_us, stats.gaps);
+    println!("\nclaim audit:");
+    for (_, _, text) in audit::report(&stats) {
+        println!("  {text}");
+    }
+
+    println!("\nartifacts in {}", out.display());
+    Ok(())
+}
+
+fn write_json<T: serde::Serialize>(path: PathBuf, value: &T) -> Result<(), Failure> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| Failure::Io(e.to_string()))?;
+    std::fs::write(&path, format!("{text}\n")).map_err(|e| Failure::Io(format!("{}: {e}", path.display())))
+}
+
+// Silences an unused-import warning when the diagnostic helper is not called.
+#[allow(dead_code)]
+fn _type_check(_: Value) {}

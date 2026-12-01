@@ -1,0 +1,47 @@
+# VECTOR Suite (Rust)
+
+Host-side client for the **Press Play ESSENTIAL75 HE** keyboard and the
+**VortexSeries IGNIX Xtreme** mouse — the two-device, two-driver problem from the
+PRD, solved in one offline binary.
+
+```
+cargo build --release
+cargo test
+./target/release/vector demo            # simulated pair, full workflow
+./target/release/vector devices         # real HID enumeration (Linux, sysfs)
+./target/release/vector measure capture.txt
+```
+
+## What is real today
+
+| Area | State |
+|---|---|
+| HID enumeration | real, read-only, Linux `/sys/class/hidraw` (no libudev dep) |
+| Config blob model | real: fixed-offset layout, CRC16-CCITT, unknown bytes preserved |
+| Snapshot / restore | real, JSON, byte-exact |
+| Unified profile + diff | real |
+| All-or-nothing apply with rollback | real, verified by re-read, tested with injected failures |
+| Diagnostics | real: interval histogram, median/p99, gap detection from captures |
+| Claim audit | real: measured vs claimed, "not verified" when we cannot measure |
+| Writing to shipping hardware | **refused by design** — no verified firmware layout yet |
+| Windows/macOS HID backend | not wired (trait is ready) |
+
+## Why writes are refused
+
+PRD §7 and R15: no protocol capture exists for either device, so nothing may be
+written. `firmware_writable()` returns true only for the simulated firmware
+(`sim-*`), which means the shipping keyboard PID `0x2E3C:0xC366` opens read-only
+with an explicit reason in the UI/CLI.
+
+## Layout of the code
+
+```
+src/layout.rs     blob + field map, CRC16, "never touch undecoded bytes"
+src/hid.rs        Transport trait, simulator, sysfs enumeration
+src/devices.rs    PID table as data, firmware gate, Device, snapshots
+src/profile.rs    unified profile, diff, atomic apply + rollback
+src/diag.rs       capture parser, histogram, rate/gap stats
+src/audit.rs      vendor-claim verdicts
+src/main.rs       CLI
+protocol/*.md     phase-0 capture checklists (what must be measured first)
+```
