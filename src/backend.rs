@@ -32,6 +32,15 @@ impl HidNode {
     }
 }
 
+/// First node matching an optional vendor/product filter. Used by the CLI so a
+/// user never has to paste a Windows device path (which contains `&` and needs
+/// quoting).
+pub fn pick(nodes: &[HidNode], vid: Option<u16>, pid: Option<u16>) -> Option<&HidNode> {
+    nodes
+        .iter()
+        .find(|n| vid.map(|v| n.vid == v).unwrap_or(true) && pid.map(|p| n.pid == p).unwrap_or(true))
+}
+
 pub fn enumerate() -> Result<Vec<HidNode>, String> {
     let api = hidapi::HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
     let mut nodes: Vec<HidNode> = api
@@ -119,6 +128,36 @@ mod tests {
             }
             Err(e) => panic!("hidapi failed to initialise: {e}"),
         }
+    }
+
+    #[test]
+    fn pick_filters_by_vid_and_pid() {
+        let nodes = vec![
+            HidNode {
+                path: "/dev/hidraw0".into(),
+                vid: 0x2E3C,
+                pid: 0xC366,
+                product: Some("kb".into()),
+                manufacturer: None,
+                usage_page: Some(0xFF1B),
+                usage: Some(0x91),
+                interface: 0,
+            },
+            HidNode {
+                path: "/dev/hidraw1".into(),
+                vid: 0x373B,
+                pid: 0x1020,
+                product: Some("mouse".into()),
+                manufacturer: None,
+                usage_page: Some(0xFFA0),
+                usage: Some(2),
+                interface: 0,
+            },
+        ];
+        assert_eq!(pick(&nodes, Some(0x373B), None).unwrap().path, "/dev/hidraw1");
+        assert_eq!(pick(&nodes, None, Some(0xC366)).unwrap().path, "/dev/hidraw0");
+        assert_eq!(pick(&nodes, Some(0x2E3C), Some(0xC366)).unwrap().path, "/dev/hidraw0");
+        assert!(pick(&nodes, Some(0xDEAD), None).is_none());
     }
 
     #[test]

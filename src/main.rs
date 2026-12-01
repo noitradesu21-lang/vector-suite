@@ -42,6 +42,7 @@ USAGE:
     vector diff <a.json> <b.json>   field-level diff between two profiles
     vector snapshot <capture.json>  print a saved snapshot's decoded fields
     vector monitor --path <node>    measure report interval/rate of ANY HID device
+                                    (or --vid 2E3C --pid C366 instead of --path)
     vector reports --path <node>    dump raw input reports (hex) from any HID device
     vector probe --path <node>      read-only ATK handshake (only devices from that table)
     vector kbprobe --path <node>    read-only Press Play keyboard identification
@@ -157,10 +158,43 @@ fn hold_window_open() {
 }
 
 fn need_path(args: &[String]) -> Result<String, Failure> {
-    flag_value(args, "--path")
-        .map(str::to_string)
-        .or_else(|| args.get(1).filter(|a| a.starts_with('/') || a.contains("hid")).cloned())
-        .ok_or_else(|| Failure::Usage("this command needs --path <hid node>".to_string()))
+    if let Some(path) = flag_value(args, "--path") {
+        return Ok(path.to_string());
+    }
+    if let Some(raw) = flag_value(args, "--vid").or_else(|| flag_value(args, "--pid")) {
+        let _ = raw;
+        let vid = flag_value(args, "--vid")
+            .map(parse_hex)
+            .transpose()?;
+        let pid = flag_value(args, "--pid")
+            .map(parse_hex)
+            .transpose()?;
+        let nodes = vector_suite::backend::enumerate().map_err(Failure::Io)?;
+        let node = vector_suite::backend::pick(&nodes, vid, pid).ok_or_else(|| {
+            Failure::Io(format!(
+                "no HID node matched vid={} pid={} (run `vector devices`)",
+                vid.map(|v| format!("{v:04X}")).unwrap_or_else(|| "*".into()),
+                pid.map(|v| format!("{v:04X}")).unwrap_or_else(|| "*".into())
+            ))
+        })?;
+        say!("matched {:04X}:{:04X} {}", node.vid, node.pid, node.label());
+        return Ok(node.path.clone());
+    }
+    args.get(1)
+        .filter(|a| a.starts_with('/') || a.contains("hid"))
+        .cloned()
+        .ok_or_else(|| {
+            Failure::Usage(
+                "this command needs --path <node>, or --vid/--pid to pick one (see `vector devices`)"
+                    .to_string(),
+            )
+        })
+}
+
+fn parse_hex(text: &str) -> Result<u16, Failure> {
+    let trimmed = text.trim_start_matches("0x").trim_start_matches("0X");
+    u16::from_str_radix(trimmed, 16)
+        .map_err(|e| Failure::Usage(format!("{text} is not a hex id: {e}")))
 }
 
 fn require_arg(args: &[String], index: usize) -> Result<&str, Failure> {
