@@ -11,4 +11,5 @@ pub mod devices;
 pub mod diag;
 pub mod hid;
 pub mod layout;
+pub mod models;
 pub mod profile;

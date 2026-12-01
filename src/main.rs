@@ -33,6 +33,7 @@ USAGE:
     vector audit <capture>          claim audit only
     vector diff <a.json> <b.json>   field-level diff between two profiles
     vector snapshot <capture.json>  print a saved snapshot's decoded fields
+    vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
 Exit codes: 0 ok, 1 usage or io error, 2 refused (read-only / unverified firmware).
@@ -85,6 +86,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
         "audit" => cmd_measure(require_arg(args, 1)?, true),
         "diff" => cmd_diff(require_arg(args, 1)?, require_arg(args, 2)?),
         "snapshot" => cmd_show_snapshot(require_arg(args, 1)?),
+        "models" => cmd_models(),
         "capture-template" => {
             println!("# timestamp_us device hex-report");
             println!("# 1_000_000 us = 1 s; paste captures from USBPcap / WebHID / hidraw sniff");
@@ -128,8 +130,10 @@ fn cmd_devices() -> Result<(), Failure> {
     for node in &nodes {
         let entry = classify(node.vid, node.pid);
         let kind = entry.map(|e| e.kind).unwrap_or(Kind::Unknown);
+        let table = vector_suite::models::lookup(node.vid, node.pid);
         let product = entry
             .map(|e| e.product.to_string())
+            .or_else(|| table.map(|t| t.label()))
             .or_else(|| node.name.clone())
             .unwrap_or_default();
         let writable = if kind == Kind::Unknown { "read-only (unknown PID)" } else { "read-only (no verified firmware)" };
@@ -141,6 +145,25 @@ fn cmd_devices() -> Result<(), Failure> {
             kind.as_str(),
             product,
             writable
+        );
+    }
+    Ok(())
+}
+
+fn cmd_models() -> Result<(), Failure> {
+    let db = vector_suite::models::db();
+    println!("{} entries ({})", db.devices.len(), db.schema);
+    println!("extracted from ATK V HUB 2.3.75 — identity only, no protocol, no writes\n");
+    println!("{:<7} {:<7} {:<7} {:<4} {:<8} {}", "vid", "pid", "usageP", "usg", "family", "label");
+    for entry in &db.devices {
+        println!(
+            "{:04X}    {:04X}    {:04X}    {:<4} {:<8} {}",
+            entry.vendor_id,
+            entry.product_id,
+            entry.usage_page,
+            entry.usage,
+            entry.family(),
+            entry.label()
         );
     }
     Ok(())

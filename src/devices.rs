@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::hid::{self, HidError, Transport};
+use crate::models;
 use crate::layout::{Blob, Field, FieldKind, Layout, Value};
 
 pub const KEY_COUNT: usize = 81;
@@ -203,9 +204,20 @@ impl Device {
         product: impl Into<String>,
         transport: Box<dyn Transport>,
     ) -> Result<Self, HidError> {
-        let product = product.into();
+        let mut product: String = product.into();
         let entry = classify(vid, pid);
-        let kind = entry.map(|e| e.kind).unwrap_or(Kind::Unknown);
+        let table_model = models::lookup(vid, pid);
+        let kind = match (entry.map(|e| e.kind), table_model) {
+            (Some(kind), _) => kind,
+            (None, Some(model)) if model.family() == "keyboard" => Kind::Keyboard,
+            (None, Some(model)) if model.family() == "mouse" => Kind::Mouse,
+            _ => Kind::Unknown,
+        };
+        if let Some(model) = table_model {
+            if product.trim().is_empty() {
+                product = model.label();
+            }
+        }
         let mut transport = transport;
         let firmware = String::from_utf8_lossy(&transport.call(hid::OP_READ_FIRMWARE, &[])?)
             .trim_end_matches('\0')
@@ -229,6 +241,10 @@ impl Device {
             None => false,
         };
         let writable_reason = match entry {
+            None if table_model.is_some() => format!(
+                "identified from the ATK V HUB device table ({}), but its protocol has not been captured, so writes stay closed (R15)",
+                table_model.map(|m| m.label()).unwrap_or_default()
+            ),
             None => "unknown PID: no layout, read-only by policy (R15)".to_string(),
             Some(e) if !e.simulated => format!(
                 "firmware {firmware} has no verified layout; writes are refused until the phase-0 capture exists (R15)"
