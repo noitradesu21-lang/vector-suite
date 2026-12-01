@@ -20,6 +20,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux HID headers (hidapi -> libudev)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

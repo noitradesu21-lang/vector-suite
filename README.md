@@ -5,6 +5,7 @@ Host-side client for the **Press Play ESSENTIAL75 HE** keyboard and the
 PRD, solved in one offline binary.
 
 ```
+# Linux build prerequisite: sudo apt-get install libudev-dev
 cargo build --release
 cargo test
 ./target/release/vector demo            # simulated pair, full workflow
