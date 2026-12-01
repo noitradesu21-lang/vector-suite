@@ -341,10 +341,17 @@ fn hex_prefix(frame: &vector_suite::atk::Frame, bytes: usize) -> String {
 }
 
 fn cmd_models() -> Result<(), Failure> {
-    let db = vector_suite::models::db();
-    say!("{} entries ({})", db.devices.len(), db.schema);
-    say!("extracted from ATK V HUB 2.3.75 — identity only, no protocol, no writes\n");
-    say!("{:<7} {:<7} {:<7} {:<4} {:<8} label", "vid", "pid", "usageP", "usg", "family");
+    for (name, db) in vector_suite::models::all() {
+        say!("{}: {} entries ({})", name, db.devices.len(), db.schema);
+        say!("{:<7} {:<7} {:<7} {:<4} {:<8} label", "vid", "pid", "usageP", "usg", "family");
+        print_entries(db);
+        say!("");
+    }
+    say!("Identity tables only: no protocol, no writes.");
+    Ok(())
+}
+
+fn print_entries(db: &vector_suite::models::DeviceDb) {
     for entry in &db.devices {
         say!(
             "{:04X}    {:04X}    {:04X}    {:<4} {:<8} {}",
@@ -356,7 +363,6 @@ fn cmd_models() -> Result<(), Failure> {
             entry.label()
         );
     }
-    Ok(())
 }
 
 fn cmd_measure(path: &str, audit_only: bool) -> Result<(), Failure> {

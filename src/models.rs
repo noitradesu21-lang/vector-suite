@@ -32,7 +32,7 @@ impl DbEntry {
     /// `keyboard`, `mouse`, or `unknown` for usage pages we do not recognise.
     pub fn family(&self) -> &'static str {
         match self.usage_page {
-            0xFF01 => "keyboard",
+            0xFF01 | 0xFF1B => "keyboard",
             0xFFA0 | 0xFF02 => "mouse",
             _ => "unknown",
         }
@@ -55,13 +55,31 @@ pub struct DeviceDb {
     pub devices: Vec<DbEntry>,
 }
 
-static RAW: &str = include_str!("../data/atk-device-db.json");
-static PARSED: OnceLock<DeviceDb> = OnceLock::new();
+static RAW_ATK: &str = include_str!("../data/atk-device-db.json");
+static RAW_KEYBOARDS: &str = include_str!("../data/pressplay-device-db.json");
+static PARSED_ATK: OnceLock<DeviceDb> = OnceLock::new();
+static PARSED_KEYBOARDS: OnceLock<DeviceDb> = OnceLock::new();
 
+/// Device table extracted from ATK V HUB (mice, gaming keyboards).
 pub fn db() -> &'static DeviceDb {
-    PARSED.get_or_init(|| {
-        serde_json::from_str(RAW).expect("data/atk-device-db.json is embedded and must stay valid")
+    PARSED_ATK.get_or_init(|| {
+        serde_json::from_str(RAW_ATK).expect("data/atk-device-db.json is embedded and must stay valid")
     })
+}
+
+/// Device table extracted from the Press Play online keyboard driver, which is a
+/// multi-brand shell: 36 WebHID filters across five vendor ids, usage page
+/// 0xFF1B, usage 1 or 0x91.
+pub fn keyboard_db() -> &'static DeviceDb {
+    PARSED_KEYBOARDS.get_or_init(|| {
+        serde_json::from_str(RAW_KEYBOARDS)
+            .expect("data/pressplay-device-db.json is embedded and must stay valid")
+    })
+}
+
+/// Every embedded table, for the `models` listing.
+pub fn all() -> Vec<(&'static str, &'static DeviceDb)> {
+    vec![("atk-v-hub", db()), ("pressplay-keyboards", keyboard_db())]
 }
 
 /// Exact match on VID+PID. Several entries may differ only by usage page, so the
@@ -71,6 +89,12 @@ pub fn lookup(vendor_id: u16, product_id: u16) -> Option<&'static DbEntry> {
         .devices
         .iter()
         .find(|e| e.vendor_id == vendor_id && e.product_id == product_id)
+        .or_else(|| {
+            keyboard_db()
+                .devices
+                .iter()
+                .find(|e| e.vendor_id == vendor_id && e.product_id == product_id)
+        })
 }
 
 pub fn entries_for(vendor_id: u16, product_id: u16) -> Vec<&'static DbEntry> {
@@ -118,6 +142,33 @@ mod tests {
         let entry = lookup(0x1A81, 0x2075).expect("ATK75 entry");
         assert_eq!(entry.family(), "keyboard");
         assert_eq!(entry.label(), "ATK75");
+    }
+
+    #[test]
+    fn the_target_keyboard_is_in_the_pressplay_table() {
+        let entry = keyboard_db()
+            .devices
+            .iter()
+            .find(|e| e.vendor_id == 0x2E3C && e.product_id == 0xC366)
+            .expect("ESSENTIAL75 HE filter");
+        assert_eq!(entry.usage_page, 0xFF1B);
+        assert_eq!(entry.usage, 0x91);
+        assert_eq!(entry.family(), "keyboard");
+    }
+
+    #[test]
+    fn every_pressplay_filter_is_on_usage_page_ff1b() {
+        assert!(keyboard_db()
+            .devices
+            .iter()
+            .all(|e| e.usage_page == 0xFF1B));
+        assert!(keyboard_db().devices.len() > 20);
+    }
+
+    #[test]
+    fn lookup_spans_both_tables() {
+        assert!(lookup(0x373B, 0x1020).is_some()); // ATK mouse
+        assert!(lookup(0x2E3C, 0xC366).is_some()); // Press Play keyboard
     }
 
     #[test]

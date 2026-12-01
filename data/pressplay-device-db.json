@@ -1,0 +1,334 @@
+{
+ "schema": "vector.keyboard-db/1",
+ "provenance": {
+  "source": "https://he.pressplayid.com/app.js (Press Play online keyboard driver, fetched 2026-12-01, 2,068,303 bytes)",
+  "method": "regex over the bundled WebHID filter literals {vendorId,productId,usagePage,usage}",
+  "note": "identification data only; the driver is a multi-brand shell serving many keyboard vendors"
+ },
+ "devices": [
+  {
+   "vendorId": 1046,
+   "productId": 28672,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7000",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29554,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7372",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29698,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7402",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29712,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7410",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29810,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7472",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29812,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7474",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29952,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7500",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29953,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7501",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29954,
+   "usagePage": 65307,
+   "usage": 1,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7502",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 29955,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7503",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 30208,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x7600",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 37464,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0x9258",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 49989,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0xC345",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 1046,
+   "productId": 50037,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x0416",
+   "productIdHex": "0xC375",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 4479,
+   "productId": 16390,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x117F",
+   "productIdHex": "0x4006",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 4479,
+   "productId": 16391,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x117F",
+   "productIdHex": "0x4007",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 6127,
+   "productId": 25044,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x17EF",
+   "productIdHex": "0x61D4",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 6127,
+   "productId": 25046,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x17EF",
+   "productIdHex": "0x61D6",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29952,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7500",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29953,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7501",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29954,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7502",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29955,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7503",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29956,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7504",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29957,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7505",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29960,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7508",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29961,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x7509",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29962,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x750A",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 29963,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0x750B",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50021,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC365",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50022,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC366",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50023,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC367",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50024,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC368",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50025,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC369",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50032,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC370",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 11836,
+   "productId": 50033,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x2E3C",
+   "productIdHex": "0xC371",
+   "usagePageHex": "0xFF1B"
+  },
+  {
+   "vendorId": 13523,
+   "productId": 21249,
+   "usagePage": 65307,
+   "usage": 145,
+   "vendorIdHex": "0x34D3",
+   "productIdHex": "0x5301",
+   "usagePageHex": "0xFF1B"
+  }
+ ]
+}

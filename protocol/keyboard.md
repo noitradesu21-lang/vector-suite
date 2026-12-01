@@ -12,6 +12,21 @@ and what still has to be captured before any write path is allowed.
 | Firmware features | calibration start/stop, rapid trigger, dead band, SOCD, per-key remap, macros, lighting, knob |
 | Shared shell | same bundle serves Keycool/KZZI/Fantech/Wraith/Varo/Silvermonkey/NSYCA boards |
 
+## Verified from `he.pressplayid.com/app.js` (2,068,303 bytes, fetched 2026-12-01)
+
+- The page is a **multi-brand shell**, not a Press Play-only tool: 36 WebHID
+  filters across five vendor ids — `0x0416`, `0x117F`, `0x17EF`, `0x2E3C`,
+  `0x34D3` — with brand keys for Varo, Abko, Wraith, Qwerty, Essential,
+  Hepressplay, Cidoo, Klassegear, KZZI, Fantech, Keycool, Machenike and more.
+- **Every filter uses usage page `0xFF1B` (65307)**; usage is `1` or `0x91` (145).
+- The target pair's keyboard is present: `0x2E3C:0xC366` with usage page
+  `0xFF1B`, usage `0x91` — matching the PRD.
+- Transport inside the page: a HID bridge exposing `sendReport(reportId, data)`
+  plus `inputreport` events (WebHID when available, a native bridge otherwise).
+  No feature-report path is used.
+- Extracted table lives in `data/pressplay-device-db.json`; `vector models`
+  prints it, and `vector devices` names the keyboard when it sees the PID.
+
 ## Phase-0 capture checklist (blocks every write)
 
 1. Report ID and payload length for a read (`GET_*`) and a write (`SET_*`).
