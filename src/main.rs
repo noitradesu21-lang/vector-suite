@@ -41,6 +41,7 @@ USAGE:
     vector audit <capture>          claim audit only
     vector diff <a.json> <b.json>   field-level diff between two profiles
     vector snapshot <capture.json>  print a saved snapshot's decoded fields
+    vector probe --path <node>      read-only ATK handshake against a hidraw node
     vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
@@ -85,6 +86,10 @@ fn run(args: &[String]) -> Result<(), Failure> {
         return Err(Failure::Usage("missing command".to_string()));
     };
     match command {
+        "help" | "--help" | "-h" => {
+            say!("{USAGE}");
+            Ok(())
+        }
         "devices" => cmd_devices(),
         "demo" => {
             let out = flag_value(args, "--out").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("vector-demo-out"));
@@ -94,6 +99,21 @@ fn run(args: &[String]) -> Result<(), Failure> {
         "audit" => cmd_measure(require_arg(args, 1)?, true),
         "diff" => cmd_diff(require_arg(args, 1)?, require_arg(args, 2)?),
         "snapshot" => cmd_show_snapshot(require_arg(args, 1)?),
+        "probe" => {
+            let path = flag_value(args, "--path")
+                .map(str::to_string)
+                .or_else(|| args.get(1).filter(|a| a.starts_with('/')).cloned())
+                .ok_or_else(|| Failure::Usage("probe needs --path /dev/hidrawN".to_string()))?;
+            let dialect = match flag_value(args, "--dialect") {
+                Some("mouse") => Some(vector_suite::atk::Dialect::Mouse),
+                Some("oem") => Some(vector_suite::atk::Dialect::Oem),
+                Some(other) => {
+                    return Err(Failure::Usage(format!("unknown dialect {other}")))
+                }
+                None => None,
+            };
+            cmd_probe(&path, dialect)
+        }
         "models" => cmd_models(),
         "capture-template" => {
             say!("# timestamp_us device hex-report");
@@ -156,6 +176,69 @@ fn cmd_devices() -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+fn cmd_probe(path: &str, only: Option<vector_suite::atk::Dialect>) -> Result<(), Failure> {
+    use vector_suite::atk::{Client, Dialect, MouseConfig};
+    use vector_suite::hidraw::HidRaw;
+
+    let line = HidRaw::open(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+    say!("opened {path} (read-only: this command never sends a setter)");
+    let mut client = Client::new(line).with_timeout(900);
+
+    let dialects: Vec<Dialect> = match only {
+        Some(d) => vec![d],
+        None => vec![Dialect::Mouse, Dialect::Oem],
+    };
+
+    let mut answered_any = false;
+    for dialect in dialects {
+        say!("\ndialect: {}", dialect.name());
+        for (name, id) in dialect.read_only_commands() {
+            match client.transfer(*id, &[]) {
+                Ok(reply) => {
+                    answered_any = true;
+                    say!(
+                        "  {:<22} id=0x{:02x} result={} payload={}",
+                        name,
+                        id,
+                        reply.result_code,
+                        hex_prefix(&reply, 24)
+                    );
+                    if let Some(config) = MouseConfig::decode(&reply.payload) {
+                        say!(
+                            "      dpi {} (max {}), rate {}, lift {}, stages {:?}",
+                            config.current_dpi,
+                            config.max_dpi,
+                            config.report_rate_label(),
+                            config.silent_height,
+                            config.dpi_stages
+                        );
+                    }
+                }
+                Err(error) => say!("  {:<22} id=0x{:02x} {error}", name, id),
+            }
+        }
+    }
+
+    if !answered_any {
+        say!("\nNo command was answered. Either the node is not an ATK device, the report");
+        say!("size differs, or the firmware uses a dialect not covered yet. Capture the");
+        say!("vendor tool's traffic and add it to protocol/atk.md.");
+        return Ok(());
+    }
+    say!("\nRead-only probe finished. Writes stay disabled until a capture proves the layout.");
+    Ok(())
+}
+
+fn hex_prefix(frame: &vector_suite::atk::Frame, bytes: usize) -> String {
+    frame
+        .payload_trimmed()
+        .iter()
+        .take(bytes)
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn cmd_models() -> Result<(), Failure> {

@@ -10,6 +10,7 @@ cargo test
 ./target/release/vector demo            # simulated pair, full workflow
 ./target/release/vector devices         # real HID enumeration (Linux, sysfs)
 ./target/release/vector measure capture.txt
+sudo ./target/release/vector probe --path /dev/hidraw3   # read-only ATK handshake
 ```
 
 ## Running on Windows
@@ -41,10 +42,13 @@ folder and run it with a command:
 | Snapshot / restore | real, JSON, byte-exact |
 | Unified profile + diff | real |
 | All-or-nothing apply with rollback | real, verified by re-read, tested with injected failures |
+| ATK framing | real: 64-byte reports, request-code matching, notice handling — recovered from the vendor bundle, `vector probe` implements it |
+| Command tables | real: mouse and OEM id spaces quoted from the vendor tool, held as data |
+| Config blob decode | real: DPI stages, current/max DPI, report rate, LOD from the vendor's own offsets |
 | Diagnostics | real: interval histogram, median/p99, gap detection from captures |
 | Claim audit | real: measured vs claimed, "not verified" when we cannot measure |
 | Writing to shipping hardware | **refused by design** — no verified firmware layout yet |
-| Windows/macOS HID backend | not wired (trait is ready) |
+| Windows/macOS HID backend | not wired (the `Line` trait is the seam; Linux hidraw works) |
 
 ## Why writes are refused
 
