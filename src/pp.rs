@@ -170,6 +170,9 @@ pub enum Read {
     SleepTimer,
     TriggerConfig,
     DeadBand,
+    /// One key's trigger record. The driver addresses keys as row = index / 22,
+    /// col = index % 22 (`readTriggerData`).
+    TriggerKey { index: u16 },
 }
 
 impl Read {
@@ -179,6 +182,7 @@ impl Read {
             Read::SleepTimer => "sleepTimer",
             Read::TriggerConfig => "triggerConfig",
             Read::DeadBand => "deadBand",
+            Read::TriggerKey { .. } => "triggerKey",
         }
     }
 
@@ -203,6 +207,13 @@ impl Read {
                 out[0] = 38;
                 out[1] = 0;
             }
+            Read::TriggerKey { index } => {
+                out[0] = 33;
+                out[4] = 24;
+                out[5] = 5;
+                out[6] = (index / 22) as u8;
+                out[7] = (index % 22) as u8;
+            }
         }
         out
     }
@@ -217,6 +228,7 @@ impl Read {
                 reply.len() > 3 && reply[0] == 38 && reply[1] == 0
                     && (u16::from_be_bytes([reply[2], reply[3]]) == 4)
             }
+            Read::TriggerKey { .. } => reply.len() > 5 && reply[0] == 33 && reply[5] == 5,
         }
     }
 }
@@ -241,6 +253,39 @@ pub fn sleep_timer(reply: &[u8]) -> Option<(u16, u16)> {
         u16::from_be_bytes([reply[8], reply[9]]),
         u16::from_be_bytes([reply[10], reply[11]]),
     ))
+}
+
+/// `readTriggerData` decode. Compact firmware (`appConfig.type == 1`) uses one
+/// byte per field, the extended branch widens travel/intervals with a high byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyTrigger {
+    pub index: u16,
+    pub mode: u8,
+    pub travel: u16,
+    pub interval1: u16,
+    pub interval2: u16,
+}
+
+pub fn key_trigger(reply: &[u8], compact: bool, index: u16) -> Option<KeyTrigger> {
+    if reply.len() < 15 {
+        return None;
+    }
+    let (travel, interval1, interval2) = if compact {
+        (reply[7] as u16, reply[9] as u16, reply[10] as u16)
+    } else {
+        (
+            u16::from_be_bytes([reply[11], reply[7]]),
+            u16::from_be_bytes([reply[13], reply[9]]),
+            u16::from_be_bytes([reply[14], reply[10]]),
+        )
+    };
+    Some(KeyTrigger {
+        index,
+        mode: reply[6],
+        travel,
+        interval1,
+        interval2,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,8 +402,38 @@ mod read_tests {
     }
 
     #[test]
+    fn trigger_key_request_encodes_row_and_column() {
+        let p = Read::TriggerKey { index: 45 }.request();
+        assert_eq!((p[0], p[4], p[5], p[6], p[7]), (33, 24, 5, 2, 1));
+        assert!(Read::TriggerKey { index: 0 }.matches(&reply_with(&[(0, 33), (5, 5)])));
+    }
+
+    #[test]
+    fn key_trigger_decodes_both_firmware_branches() {
+        let mut reply = reply_with(&[(0, 33), (5, 5), (6, 2), (7, 0x34), (9, 0x10), (10, 0x20), (11, 0x01), (13, 0x00), (14, 0x00)]);
+        let extended = key_trigger(&reply, false, 7).unwrap();
+        assert_eq!(extended.mode, 2);
+        assert_eq!(extended.travel, u16::from_be_bytes([0x01, 0x34]));
+        assert_eq!(extended.interval1, u16::from_be_bytes([0x00, 0x10]));
+
+        reply[11] = 0;
+        reply[13] = 0;
+        reply[14] = 0;
+        let compact = key_trigger(&reply, true, 7).unwrap();
+        assert_eq!(compact.travel, 0x34);
+        assert_eq!(compact.interval2, 0x20);
+        assert_eq!(compact.index, 7);
+    }
+
+    #[test]
     fn every_request_is_read_only() {
-        for read in [Read::PollRate, Read::SleepTimer, Read::TriggerConfig, Read::DeadBand] {
+        for read in [
+            Read::PollRate,
+            Read::SleepTimer,
+            Read::TriggerConfig,
+            Read::DeadBand,
+            Read::TriggerKey { index: 3 },
+        ] {
             let p = read.request();
             let id = p[0];
             assert!(

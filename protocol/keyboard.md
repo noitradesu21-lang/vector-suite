@@ -59,6 +59,38 @@ Decoding that is implemented read-only today:
 
 `vector kbprobe --read poll|sleep|trigger|deadband` performs exactly these.
 
+### Per-key trigger record (read)
+
+`readTriggerData` addresses one key at a time: `[0]=33,[4]=24,[5]=5`, row at
+`[6] = index / 22`, column at `[7] = index % 22`. The reply decodes as:
+
+| field | compact firmware (`appConfig.type == 1`) | extended firmware |
+|---|---|---|
+| mode | `reply[6]` | `reply[6]` |
+| travel | `reply[7]` | `reply[11] << 8 \| reply[7]` |
+| interval1 | `reply[9]` | `reply[13] << 8 \| reply[9]` |
+| interval2 | `reply[10]` | `reply[14] << 8 \| reply[10]` |
+
+`vector kbprobe --read key --key <index>` performs this for one key.
+
+### Write paths — documented, deliberately not implemented
+
+Recovered so the information exists, but no code sends them:
+
+- **setTrigger** — 31-byte record placed at offset 5: `[0]=mode`, bytes 1..22 are
+  a bitmap of which of the 22 columns share this record, `[23]=travel & 0xff`,
+  `[24]` the same byte again, `[25]=interval1 & 0xff`, `[26]=interval2 & 0xff`,
+  `[27]=travel >> 8`, `[28]` again, `[29]=interval1 >> 8`, `[30]=interval2 >> 8`.
+- **resetTrigger** — `[0]=33,[4]=24,[5]=6`, no acknowledgement expected.
+- **setDeadBand** — cmd 38, sub 1, page index big-endian at `[2..4]`, chunk length
+  at `[4]`, data from `[5]`, 58 bytes per packet over a 264-byte map (132 keys ×
+  2 bytes), ack matched on `reply[0]==38 && reply[1]==1`.
+
+Why they are not wired: the travel/intervals are raw units whose scale depends on
+firmware (`type`, `isHighPrecision`, `isTravelPrecision` flags), and a wrong
+scale means an unusable actuation point with no documented reset. The read path
+above is how that scale gets confirmed on real hardware first.
+
 ## Phase-0 capture checklist (blocks every write)
 
 1. Report ID and payload length for a read (`GET_*`) and a write (`SET_*`).

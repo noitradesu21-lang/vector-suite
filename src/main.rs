@@ -46,6 +46,7 @@ USAGE:
     vector reports --path <node>    dump raw input reports (hex) from any HID device
     vector probe --path <node>      read-only ATK handshake (only devices from that table)
     vector kbprobe --path <node>    read-only Press Play keyboard identification
+                                    [--read poll|sleep|trigger|deadband|key] [--key N]
     vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
@@ -134,7 +135,10 @@ fn run(args: &[String]) -> Result<(), Failure> {
         }
         "kbprobe" => {
             let path = need_path(args)?;
-            cmd_kbprobe(&path, flag_value(args, "--read"))
+            let key = flag_value(args, "--key")
+                .and_then(|k| k.parse::<u16>().ok())
+                .unwrap_or(0);
+            cmd_kbprobe(&path, flag_value(args, "--read"), key)
         }
         "models" => cmd_models(),
         "capture-template" => {
@@ -381,7 +385,7 @@ fn hex_prefix(frame: &vector_suite::atk::Frame, bytes: usize) -> String {
 
 /// Read-only Press Play keyboard probe: identification, and the configuration
 /// reads the vendor driver performs with `get*` / `read*` methods.
-fn cmd_kbprobe(path: &str, read: Option<&str>) -> Result<(), Failure> {
+fn cmd_kbprobe(path: &str, read: Option<&str>, key: u16) -> Result<(), Failure> {
     use vector_suite::atk::Line;
     use vector_suite::pp::{self, Command, Read};
 
@@ -401,6 +405,7 @@ fn cmd_kbprobe(path: &str, read: Option<&str>) -> Result<(), Failure> {
             "sleep" => Read::SleepTimer,
             "trigger" | "rt" => Read::TriggerConfig,
             "deadband" | "dead" => Read::DeadBand,
+            "key" | "triggerkey" => Read::TriggerKey { index: key },
             other => {
                 return Err(Failure::Usage(format!(
                     "unknown read {other}; use poll, sleep, trigger or deadband"
@@ -449,6 +454,16 @@ fn cmd_kbprobe(path: &str, read: Option<&str>) -> Result<(), Failure> {
                                 keys.first()
                             ),
                             None => say!("  dead band: short reply"),
+                        },
+                        Read::TriggerKey { index } => match pp::key_trigger(&reply, false, index) {
+                            Some(t) => say!(
+                                "  key {index}: mode {}, travel {}, interval1 {}, interval2 {} (raw units)",
+                                t.mode,
+                                t.travel,
+                                t.interval1,
+                                t.interval2
+                            ),
+                            None => say!("  key {index}: short reply"),
                         },
                     }
                     return Ok(());
