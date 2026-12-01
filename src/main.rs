@@ -354,6 +354,13 @@ fn cmd_kbprobe(path: &str, read: Option<&str>) -> Result<(), Failure> {
     let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
     say!("opened {path} (read-only: no setter is ever sent)");
 
+    // The vendor driver keeps a heartbeat timer running; a cold request on some
+    // firmwares is ignored until one heartbeat has been seen.
+    let mut beat = [0u8; 64];
+    beat[1..].copy_from_slice(&pp::packet(Command::Heartbeat));
+    let _ = line.send(&beat);
+    std::thread::sleep(std::time::Duration::from_millis(60));
+
     if let Some(name) = read {
         let which = match name {
             "poll" | "pollrate" => Read::PollRate,
