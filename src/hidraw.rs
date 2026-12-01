@@ -5,14 +5,15 @@
 //! (R16). Windows/macOS need a hidapi backend behind the same [`Line`] trait.
 
 use crate::atk::{Line, REPORT_SIZE};
-use std::io::{self, Read, Write};
-use std::time::{Duration, Instant};
+use std::io;
 
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
     use std::fs::{File, OpenOptions};
+    use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
 
     /// `O_NONBLOCK` on Linux — 0x800, spelled in octal so the constant is stable.
     const O_NONBLOCK: i32 = 0o4000;
