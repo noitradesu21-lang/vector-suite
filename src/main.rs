@@ -5,6 +5,7 @@
 //! later phases need. Writes only happen for a firmware with a verified layout;
 //! shipping hardware has none yet, so real devices are read-only by design.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -17,6 +18,12 @@ use vector_suite::profile::{self, ApplyError, KeyboardProfile, MouseProfile, Pro
 
 const USAGE: &str = "\
 vector — host client for the ESSENTIAL75 HE and IGNIX Xtreme
+
+This is a command-line tool: it has no window. Run it from a terminal
+(PowerShell, cmd, Terminal) and pass a command, for example:
+
+    .\\vector.exe demo
+    .\\vector.exe devices
 
 USAGE:
     vector devices                  enumerate HID nodes and classify them (read-only)
@@ -38,6 +45,7 @@ fn main() -> ExitCode {
         Err(Failure::Usage(msg)) => {
             eprintln!("error: {msg}\n");
             eprint!("{USAGE}");
+            hold_window_open();
             ExitCode::from(1)
         }
         Err(Failure::Io(msg)) => {
@@ -83,6 +91,17 @@ fn run(args: &[String]) -> Result<(), Failure> {
             Ok(())
         }
         other => Err(Failure::Usage(format!("unknown command {other}"))),
+    }
+}
+
+/// Launched by double-click, the console closes before anything can be read.
+/// Only wait when stdin really is an interactive terminal, so pipes and scripts
+/// are never blocked.
+fn hold_window_open() {
+    if std::io::stdin().is_terminal() {
+        eprintln!("Press Enter to close this window.");
+        let mut sink = String::new();
+        let _ = std::io::stdin().read_line(&mut sink);
     }
 }
 

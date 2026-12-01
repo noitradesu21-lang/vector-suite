@@ -12,6 +12,26 @@ cargo test
 ./target/release/vector measure capture.txt
 ```
 
+## Running on Windows
+
+The release asset is a **console** tool — it has no window of its own, so a
+double-click appears to do nothing. Open PowerShell (or cmd) in the download
+folder and run it with a command:
+
+```powershell
+.\vector-0.1.1-windows-x64.exe demo
+.\vector-0.1.1-windows-x64.exe devices
+```
+
+- Started with no arguments it prints the usage and waits for Enter, so the
+  window stays readable.
+- The binary links the C runtime **statically** (`-C target-feature=+crt-static`),
+  so no Visual C++ redistributable is needed. Builds before 0.1.1 imported
+  `VCRUNTIME140.dll` and refused to start on machines without it.
+- Windows SmartScreen may warn about an unsigned executable: *More info* →
+  *Run anyway*.
+- If your shell blocks local executables, `Unblock-File .\vector-*.exe` first.
+
 ## What is real today
 
 | Area | State |
