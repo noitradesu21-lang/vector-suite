@@ -13,6 +13,7 @@ cargo test
 ./target/release/vector devices                        # any HID device, any OS
 ./target/release/vector monitor --path /dev/hidraw3    # measure real report rate
 ./target/release/vector reports --path /dev/hidraw3    # dump raw input reports
+./target/release/vector trace --vid 2E3C --pid C366    # record every keyboard read to a file
 ./target/release/vector measure capture.txt
 sudo ./target/release/vector probe --path /dev/hidraw3   # read-only ATK handshake
 ```

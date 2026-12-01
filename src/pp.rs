@@ -233,6 +233,15 @@ impl Read {
     }
 }
 
+/// The reads `vector trace` walks, in the order the vendor driver performs them.
+pub const TRACE_READS: [Read; 5] = [
+    Read::PollRate,
+    Read::SleepTimer,
+    Read::TriggerConfig,
+    Read::DeadBand,
+    Read::TriggerKey { index: 0 },
+];
+
 /// `frequencyMap` in the driver: 1->1000, 2->2000, 4->4000, 8->8000 Hz.
 pub fn poll_rate_hz(reply: &[u8]) -> Option<u32> {
     match *reply.get(6)? {
@@ -333,9 +342,30 @@ pub fn dead_band_page(reply: &[u8]) -> Option<(u16, Vec<(u8, u8)>)> {
     Some((page, keys))
 }
 
+/// One line of a trace file: direction, label, hex payload.
+pub fn trace_line(direction: &str, label: &str, bytes: &[u8]) -> String {
+    let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{direction} {label:<18} {}", hex.join(" "))
+}
+
 #[cfg(test)]
 mod read_tests {
     use super::*;
+
+    #[test]
+    fn trace_lines_are_greppable() {
+        let line = trace_line("TX", "pollRate", &[33, 0, 0, 0, 1, 9]);
+        assert!(line.starts_with("TX pollRate "));
+        assert!(line.ends_with("21 00 00 00 01 09"));
+    }
+
+    #[test]
+    fn trace_walks_only_reads() {
+        for read in TRACE_READS {
+            let packet = read.request();
+            assert!(matches!(packet[0], 20 | 33 | 38), "{} sent id {}", read.name(), packet[0]);
+        }
+    }
 
     fn reply_with(bytes: &[(usize, u8)]) -> Vec<u8> {
         let mut out = vec![0u8; PACKET_SIZE];

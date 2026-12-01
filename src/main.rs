@@ -47,6 +47,8 @@ USAGE:
     vector probe --path <node>      read-only ATK handshake (only devices from that table)
     vector kbprobe --path <node>    read-only Press Play keyboard identification
                                     [--read poll|sleep|trigger|deadband|key] [--key N]
+    vector trace --vid <id> --pid <id> [--out FILE]
+                                    walk every keyboard read and record the traffic
     vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
@@ -139,6 +141,16 @@ fn run(args: &[String]) -> Result<(), Failure> {
                 .and_then(|k| k.parse::<u16>().ok())
                 .unwrap_or(0);
             cmd_kbprobe(&path, flag_value(args, "--read"), key)
+        }
+        "trace" => {
+            let path = need_path(args)?;
+            let out = flag_value(args, "--out")
+                .map(str::to_string)
+                .unwrap_or_else(|| "vector-trace.txt".to_string());
+            let retries = flag_value(args, "--retries")
+                .and_then(|r| r.parse().ok())
+                .unwrap_or(2);
+            cmd_trace(&path, &out, retries)
         }
         "models" => cmd_models(),
         "capture-template" => {
@@ -527,6 +539,76 @@ fn cmd_kbprobe(path: &str, read: Option<&str>, key: u16) -> Result<(), Failure> 
     }
     say!("\nNo write command was sent. Configuration stays closed until the");
     say!("command semantics are captured from the vendor tool.");
+    Ok(())
+}
+
+/// Walk every read-only keyboard request and record both directions to a file.
+/// The transcript is the artifact needed to verify a decode or design a write.
+fn cmd_trace(path: &str, out: &str, retries: usize) -> Result<(), Failure> {
+    use vector_suite::atk::Line;
+    use vector_suite::pp::{self, Command, TRACE_READS};
+
+    let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
+    let mut log: Vec<String> = Vec::new();
+    log.push(format!("# vector trace of {path}"));
+    log.push(format!("# reads: {}", TRACE_READS.len()));
+    say!("tracing {path} -> {out}");
+
+    let mut beat = [0u8; 64];
+    beat[1..].copy_from_slice(&pp::packet(Command::Heartbeat));
+    let _ = line.send(&beat);
+    log.push(pp::trace_line("TX", "heartbeat", &beat[1..]));
+    std::thread::sleep(std::time::Duration::from_millis(60));
+
+    let mut answered = 0usize;
+    for read in TRACE_READS {
+        let mut report = [0u8; 64];
+        report[1..].copy_from_slice(&read.request());
+        let mut got: Option<Vec<u8>> = None;
+        for _ in 0..=retries {
+            if line.send(&report).is_err() {
+                break;
+            }
+            log.push(pp::trace_line("TX", read.name(), &report[1..]));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+            let mut hit = None;
+            while std::time::Instant::now() < deadline {
+                match line.recv(150) {
+                    Ok(Some(reply)) => {
+                        log.push(pp::trace_line("RX", read.name(), &reply));
+                        if read.matches(&reply) {
+                            hit = Some(reply);
+                            break;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        log.push(format!("# error: {e}"));
+                        break;
+                    }
+                }
+            }
+            if hit.is_some() {
+                got = hit;
+                break;
+            }
+        }
+        match got {
+            Some(_) => {
+                answered += 1;
+                say!("  {:<14} answered", read.name());
+            }
+            None => say!("  {:<14} no reply", read.name()),
+        }
+    }
+
+    std::fs::write(out, log.join("\n") + "\n")
+        .map_err(|e| Failure::Io(format!("{out}: {e}")))?;
+    say!("\n{answered}/{} reads answered; transcript written to {out}", TRACE_READS.len());
+    if answered == 0 {
+        say!("Nothing answered. Send the transcript anyway — the TX/RX pairs still show");
+        say!("whether the device answers at all and what a raw reply looks like.");
+    }
     Ok(())
 }
 
