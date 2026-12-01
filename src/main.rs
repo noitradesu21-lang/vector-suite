@@ -16,6 +16,14 @@ use vector_suite::hid::{self, SimDevice};
 use vector_suite::layout::Value;
 use vector_suite::profile::{self, ApplyError, KeyboardProfile, MouseProfile, Profile};
 
+/// Print a line, ignoring a closed stdout. `vector models | head` must not panic.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+
 const USAGE: &str = "\
 vector — host client for the ESSENTIAL75 HE and IGNIX Xtreme
 
@@ -88,8 +96,8 @@ fn run(args: &[String]) -> Result<(), Failure> {
         "snapshot" => cmd_show_snapshot(require_arg(args, 1)?),
         "models" => cmd_models(),
         "capture-template" => {
-            println!("# timestamp_us device hex-report");
-            println!("# 1_000_000 us = 1 s; paste captures from USBPcap / WebHID / hidraw sniff");
+            say!("# timestamp_us device hex-report");
+            say!("# 1_000_000 us = 1 s; paste captures from USBPcap / WebHID / hidraw sniff");
             Ok(())
         }
         other => Err(Failure::Usage(format!("unknown command {other}"))),
@@ -121,12 +129,12 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 fn cmd_devices() -> Result<(), Failure> {
     let nodes = hid::enumerate();
     if nodes.is_empty() {
-        println!("No HID nodes found.");
-        println!("On Linux this reads /sys/class/hidraw; a Windows/macOS backend is not wired up yet.");
-        println!("Run `vector demo` for the simulated pair.");
+        say!("No HID nodes found.");
+        say!("On Linux this reads /sys/class/hidraw; a Windows/macOS backend is not wired up yet.");
+        say!("Run `vector demo` for the simulated pair.");
         return Ok(());
     }
-    println!("{:<14} {:>6} {:>6}  {:<10} {:<28} writable", "node", "vid", "pid", "kind", "product");
+    say!("{:<14} {:>6} {:>6}  {:<10} {:<28} writable", "node", "vid", "pid", "kind", "product");
     for node in &nodes {
         let entry = classify(node.vid, node.pid);
         let kind = entry.map(|e| e.kind).unwrap_or(Kind::Unknown);
@@ -137,7 +145,7 @@ fn cmd_devices() -> Result<(), Failure> {
             .or_else(|| node.name.clone())
             .unwrap_or_default();
         let writable = if kind == Kind::Unknown { "read-only (unknown PID)" } else { "read-only (no verified firmware)" };
-        println!(
+        say!(
             "{:<14} {:04x}   {:04x}   {:<10} {:<28} {}",
             node.path,
             node.vid,
@@ -152,11 +160,11 @@ fn cmd_devices() -> Result<(), Failure> {
 
 fn cmd_models() -> Result<(), Failure> {
     let db = vector_suite::models::db();
-    println!("{} entries ({})", db.devices.len(), db.schema);
-    println!("extracted from ATK V HUB 2.3.75 — identity only, no protocol, no writes\n");
-    println!("{:<7} {:<7} {:<7} {:<4} {:<8} label", "vid", "pid", "usageP", "usg", "family");
+    say!("{} entries ({})", db.devices.len(), db.schema);
+    say!("extracted from ATK V HUB 2.3.75 — identity only, no protocol, no writes\n");
+    say!("{:<7} {:<7} {:<7} {:<4} {:<8} label", "vid", "pid", "usageP", "usg", "family");
     for entry in &db.devices {
-        println!(
+        say!(
             "{:04X}    {:04X}    {:04X}    {:<4} {:<8} {}",
             entry.vendor_id,
             entry.product_id,
@@ -184,16 +192,16 @@ fn cmd_measure(path: &str, audit_only: bool) -> Result<(), Failure> {
 }
 
 fn print_stats(stats: &diag::Stats) {
-    println!("device         {}", stats.device);
-    println!("samples        {}", stats.samples);
-    println!("intervals      {}", stats.intervals);
-    println!("median         {} us  ({:.1} Hz)", stats.median_us, stats.rate_hz);
-    println!("p99            {} us", stats.p99_us);
-    println!("min / max      {} / {} us", stats.min_us, stats.max_us);
-    println!("gaps (>3x med) {}", stats.gaps);
-    println!("repeats        {}", stats.repeated_payloads);
-    println!();
-    println!("interval histogram");
+    say!("device         {}", stats.device);
+    say!("samples        {}", stats.samples);
+    say!("intervals      {}", stats.intervals);
+    say!("median         {} us  ({:.1} Hz)", stats.median_us, stats.rate_hz);
+    say!("p99            {} us", stats.p99_us);
+    say!("min / max      {} / {} us", stats.min_us, stats.max_us);
+    say!("gaps (>3x med) {}", stats.gaps);
+    say!("repeats        {}", stats.repeated_payloads);
+    say!();
+    say!("interval histogram");
     for bucket in &stats.histogram {
         if bucket.count == 0 && bucket.from_us > 33_000 {
             continue;
@@ -204,15 +212,15 @@ fn print_stats(stats: &diag::Stats) {
             format!("{:>6}-{:<6}us", bucket.from_us, bucket.to_us)
         };
         let bar = "#".repeat(bucket.count.min(60));
-        println!("  {label} {:<4} {bar}", bucket.count);
+        say!("  {label} {:<4} {bar}", bucket.count);
     }
-    println!();
+    say!();
 }
 
 fn print_audit(stats: &diag::Stats) {
-    println!("vendor claim audit (measured values are ours, claims are quoted)");
+    say!("vendor claim audit (measured values are ours, claims are quoted)");
     for (claim, _verdict, text) in audit::report(stats) {
-        println!("  [{}] {}", claim.device, text);
+        say!("  [{}] {}", claim.device, text);
     }
 }
 
@@ -221,11 +229,11 @@ fn cmd_diff(a: &str, b: &str) -> Result<(), Failure> {
     let right = load_profile(b)?;
     let diff = left.diff(&right);
     if diff.is_empty() {
-        println!("no differences between {} and {}", left.name, right.name);
+        say!("no differences between {} and {}", left.name, right.name);
         return Ok(());
     }
     for line in diff {
-        println!("{line}");
+        say!("{line}");
     }
     Ok(())
 }
@@ -238,22 +246,22 @@ fn load_profile(path: &str) -> Result<Profile, Failure> {
 fn cmd_show_snapshot(path: &str) -> Result<(), Failure> {
     let text = std::fs::read_to_string(path).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
     let snap: Snapshot = serde_json::from_str(&text).map_err(|e| Failure::Io(format!("{path}: {e}")))?;
-    println!("{} ({} {:04x}:{:04x}) fw {}", snap.device.product, snap.device.kind.as_str(), snap.device.vid, snap.device.pid, snap.device.firmware);
-    println!("layout {}  crc {}", snap.device.layout_id, if snap.crc_ok { "ok" } else { "BAD" });
-    println!("writable {} — {}", snap.device.writable, snap.device.writable_reason);
+    say!("{} ({} {:04x}:{:04x}) fw {}", snap.device.product, snap.device.kind.as_str(), snap.device.vid, snap.device.pid, snap.device.firmware);
+    say!("layout {}  crc {}", snap.device.layout_id, if snap.crc_ok { "ok" } else { "BAD" });
+    say!("writable {} — {}", snap.device.writable, snap.device.writable_reason);
     for (name, value) in &snap.fields {
-        println!("  {name:<14} {value:?}");
+        say!("  {name:<14} {value:?}");
     }
     if !snap.keys.is_empty() {
-        println!("  per-key actuation: {} keys, first {:.2} mm", snap.keys.len(), snap.keys[0].actuation_mm);
+        say!("  per-key actuation: {} keys, first {:.2} mm", snap.keys.len(), snap.keys[0].actuation_mm);
     }
     Ok(())
 }
 
 fn cmd_demo(out: &Path) -> Result<(), Failure> {
     std::fs::create_dir_all(out).map_err(|e| Failure::Io(format!("{}: {e}", out.display())))?;
-    println!("VECTOR Suite — simulated pair");
-    println!("output directory: {}\n", out.display());
+    say!("VECTOR Suite — simulated pair");
+    say!("output directory: {}\n", out.display());
 
     let (kb_sim, kb_log) = SimDevice::new(0x1209, 0x0001, "VECTOR SIM keyboard", "sim-1.0", sim_keyboard_blob());
     let (mouse_sim, mouse_log) = SimDevice::new(0x1209, 0x0002, "VECTOR SIM IGNIX", "sim-1.0", sim_mouse_blob());
@@ -264,7 +272,7 @@ fn cmd_demo(out: &Path) -> Result<(), Failure> {
 
     for dev in [&keyboard, &mouse] {
         let meta = dev.meta();
-        println!(
+        say!(
             "found {} {:04x}:{:04x}  fw {}  layout {}  writable {}",
             meta.kind.as_str(), meta.vid, meta.pid, meta.firmware, meta.layout_id, meta.writable
         );
@@ -275,8 +283,8 @@ fn cmd_demo(out: &Path) -> Result<(), Failure> {
     let mouse_pre = mouse.snapshot();
     write_json(out.join("snapshot-keyboard.json"), &kb_pre)?;
     write_json(out.join("snapshot-mouse.json"), &mouse_pre)?;
-    println!("\nsnapshots written: snapshot-keyboard.json, snapshot-mouse.json");
-    println!("writes issued during read-only pass: {} / {}", kb_log.borrow().writes.len(), mouse_log.borrow().writes.len());
+    say!("\nsnapshots written: snapshot-keyboard.json, snapshot-mouse.json");
+    say!("writes issued during read-only pass: {} / {}", kb_log.borrow().writes.len(), mouse_log.borrow().writes.len());
 
     let base = Profile::from_snapshots("baseline", Some(&kb_pre), Some(&mouse_pre));
     write_json(out.join("profile-baseline.json"), &base)?;
@@ -302,9 +310,9 @@ fn cmd_demo(out: &Path) -> Result<(), Failure> {
         }),
     };
     write_json(out.join("profile-cs2.json"), &game)?;
-    println!("\nprofile diff before apply (baseline -> cs2):");
+    say!("\nprofile diff before apply (baseline -> cs2):");
     for line in base.diff(&game) {
-        println!("  {line}");
+        say!("  {line}");
     }
 
     let report = profile::apply_atomic(Some(&mut keyboard), Some(&mut mouse), &game)
@@ -312,9 +320,9 @@ fn cmd_demo(out: &Path) -> Result<(), Failure> {
             ApplyError::Refused(reason) => Failure::Refused(reason),
             other => Failure::Io(other.to_string()),
         })?;
-    println!("\napply: ok in {} ms (budget 1500 ms)", report.duration_ms);
+    say!("\napply: ok in {} ms (budget 1500 ms)", report.duration_ms);
     for step in &report.steps {
-        println!("  {step}");
+        say!("  {step}");
     }
 
     let kb_after = keyboard.snapshot();
@@ -328,26 +336,26 @@ fn cmd_demo(out: &Path) -> Result<(), Failure> {
     keyboard.write_blob(&kb_blob).map_err(|e| Failure::Io(e.to_string()))?;
     mouse.write_blob(&mouse_blob).map_err(|e| Failure::Io(e.to_string()))?;
     let restored = keyboard.blob().bytes == kb_blob.bytes && mouse.blob().bytes == mouse_blob.bytes;
-    println!("\nrestore from snapshots: {}", if restored { "byte-identical" } else { "MISMATCH" });
+    say!("\nrestore from snapshots: {}", if restored { "byte-identical" } else { "MISMATCH" });
 
     // R20: undecoded bytes must be untouched. Compare applied bytes to baseline
     // and list the offsets that moved.
     let baseline_blob = kb_pre.blob().map_err(Failure::Io)?;
     let moved = baseline_blob.changed_offsets(&keyboard.blob().clone());
-    println!("offsets changed by the restored keyboard blob: {}", moved.len());
+    say!("offsets changed by the restored keyboard blob: {}", moved.len());
 
     // R12/R13: measured diagnostics + claim audit on a captured 8 kHz stream.
     let capture = diag::synth_capture("mouse", 8000, 800, 20);
     std::fs::write(out.join("capture-mouse-8k.txt"), &capture).map_err(|e| Failure::Io(e.to_string()))?;
     let stats = diag::analyze(&diag::parse_capture(&capture).map_err(Failure::Io)?);
-    println!("\nmeasured mouse stream ({} samples)", stats.samples);
-    println!("  median {} us  rate {:.1} Hz  p99 {} us  gaps {}", stats.median_us, stats.rate_hz, stats.p99_us, stats.gaps);
-    println!("\nclaim audit:");
+    say!("\nmeasured mouse stream ({} samples)", stats.samples);
+    say!("  median {} us  rate {:.1} Hz  p99 {} us  gaps {}", stats.median_us, stats.rate_hz, stats.p99_us, stats.gaps);
+    say!("\nclaim audit:");
     for (_, _, text) in audit::report(&stats) {
-        println!("  {text}");
+        say!("  {text}");
     }
 
-    println!("\nartifacts in {}", out.display());
+    say!("\nartifacts in {}", out.display());
     Ok(())
 }
 
