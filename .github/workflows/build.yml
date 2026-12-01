@@ -48,6 +48,7 @@ jobs:
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
+          rm -rf dist
           mkdir -p dist
           cp target/x86_64-pc-windows-msvc/release/vector.exe "dist/vector-${version}-windows-x64.exe"
           cd dist && sha256sum *.exe > SHA256SUMS.txt
