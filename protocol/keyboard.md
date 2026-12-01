@@ -27,6 +27,38 @@ and what still has to be captured before any write path is allowed.
 - Extracted table lives in `data/pressplay-device-db.json`; `vector models`
   prints it, and `vector devices` names the keyboard when it sees the PID.
 
+## Command map recovered from `app.js`
+
+Packet: 63 bytes, command id in byte 0, report id 0. Replies carry a status word
+at bytes 2..3 and a payload length at byte 4 (data from byte 5). Several
+commands use bytes 4/5 as a sub-selector and are matched on the echo of that
+byte, so a reply is identified by `reply[0] == cmd` plus the selector echo.
+
+| id | use | request bytes quoted from the driver |
+|---|---|---|
+| 1 | heartbeat | `[0]=1` |
+| 9 | custom lighting value | `[0]=9` |
+| 11 | enter bootloader | `[0]=11` |
+| 13 | product string | `[0]=13` |
+| 20 | sleep/standby timer, device settings | `[0]=20,[1]=2` for the getter |
+| 21 | serial number | `[0]=21` |
+| 23 | music rhythm state | `[0]=23` |
+| 25 | custom lighting count | `[0]=25` |
+| 33 | trigger config, poll rate, profile index | `[0]=33`, then `[4]=1,[5]=9` (poll rate) or `[4]=24,[5]=4` (trigger) |
+| 35 | ADC on/off (key calibration streaming) | `[0]=35` |
+| 36 | SOCD | `[0]=36` |
+| 38 | dead band pages | `[0]=38,[1]=0`, 29 keys per page, page id at reply 2..3 |
+
+Decoding that is implemented read-only today:
+
+- **poll rate** — reply byte 6: `1→1000 Hz`, `2→2000`, `4→4000`, `8→8000`.
+- **sleep timer** — big-endian `u16` at byte 8 (sleep) and byte 10 (standby), seconds.
+- **trigger config** — quantum = `(reply[7] || 10) / 100` (or `/1000` on high-precision
+  firmware), travel = `((reply[9] << 8) | reply[6]) * quantum`, actuation = `reply[10] * quantum`.
+- **dead band** — 29 pairs (top, bottom) per page.
+
+`vector kbprobe --read poll|sleep|trigger|deadband` performs exactly these.
+
 ## Phase-0 capture checklist (blocks every write)
 
 1. Report ID and payload length for a read (`GET_*`) and a write (`SET_*`).

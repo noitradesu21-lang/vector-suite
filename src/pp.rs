@@ -160,3 +160,212 @@ mod tests {
         assert_eq!(status(&reply(1, b"")), 1);
     }
 }
+
+/// Read-only configuration requests, quoted from the driver's own methods:
+/// `readPollRate` (`i[0]=33,i[4]=1,i[5]=9`), `getSleepTimer` (`e[0]=20,e[1]=2`),
+/// `getTriggerConfig` (`d[0]=33,d[4]=24,d[5]=4`) and `readDeadBand` (`n[0]=38,n[1]=0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    PollRate,
+    SleepTimer,
+    TriggerConfig,
+    DeadBand,
+}
+
+impl Read {
+    pub fn name(self) -> &'static str {
+        match self {
+            Read::PollRate => "pollRate",
+            Read::SleepTimer => "sleepTimer",
+            Read::TriggerConfig => "triggerConfig",
+            Read::DeadBand => "deadBand",
+        }
+    }
+
+    pub fn request(self) -> [u8; PACKET_SIZE] {
+        let mut out = [0u8; PACKET_SIZE];
+        match self {
+            Read::PollRate => {
+                out[0] = 33;
+                out[4] = 1;
+                out[5] = 9;
+            }
+            Read::SleepTimer => {
+                out[0] = 20;
+                out[1] = 2;
+            }
+            Read::TriggerConfig => {
+                out[0] = 33;
+                out[4] = 24;
+                out[5] = 4;
+            }
+            Read::DeadBand => {
+                out[0] = 38;
+                out[1] = 0;
+            }
+        }
+        out
+    }
+
+    /// Reply filter copied from each method's `matcher`.
+    pub fn matches(self, reply: &[u8]) -> bool {
+        match self {
+            Read::PollRate => reply.len() > 5 && reply[0] == 33 && reply[5] == 9,
+            Read::SleepTimer => reply.len() > 1 && reply[0] == 20 && reply[1] == 2,
+            Read::TriggerConfig => reply.len() > 5 && reply[0] == 33 && reply[5] == 4,
+            Read::DeadBand => {
+                reply.len() > 3 && reply[0] == 38 && reply[1] == 0
+                    && (u16::from_be_bytes([reply[2], reply[3]]) == 4)
+            }
+        }
+    }
+}
+
+/// `frequencyMap` in the driver: 1->1000, 2->2000, 4->4000, 8->8000 Hz.
+pub fn poll_rate_hz(reply: &[u8]) -> Option<u32> {
+    match *reply.get(6)? {
+        1 => Some(1_000),
+        2 => Some(2_000),
+        4 => Some(4_000),
+        8 => Some(8_000),
+        _ => None,
+    }
+}
+
+/// `getSleepTimer`: two big-endian u16s at bytes 8 and 10.
+pub fn sleep_timer(reply: &[u8]) -> Option<(u16, u16)> {
+    if reply.len() < 12 {
+        return None;
+    }
+    Some((
+        u16::from_be_bytes([reply[8], reply[9]]),
+        u16::from_be_bytes([reply[10], reply[11]]),
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriggerValues {
+    /// smallest representable step in mm (g[7] / divisor)
+    pub quantum_mm: f64,
+    /// full travel in mm
+    pub travel_mm: f64,
+    /// current actuation point in mm
+    pub actuation_mm: f64,
+}
+
+/// `getTriggerConfig`, continuous-precision branch: quantum = g[7] / divisor,
+/// travel = (g[9] << 8 | g[6]) * quantum, actuation = g[10] * quantum.
+pub fn trigger_values(reply: &[u8], high_precision: bool) -> Option<TriggerValues> {
+    if reply.len() < 11 {
+        return None;
+    }
+    let step = if reply[7] == 0 { 10.0 } else { reply[7] as f64 };
+    let divisor = if high_precision { 1000.0 } else { 100.0 };
+    let quantum_mm = step / divisor;
+    let travel_raw = ((reply[9] as u32) << 8 | reply[6] as u32) as f64;
+    Some(TriggerValues {
+        quantum_mm,
+        travel_mm: travel_raw * quantum_mm,
+        actuation_mm: reply[10] as f64 * quantum_mm,
+    })
+}
+
+/// `readDeadBand`: 29 keys per page, two bytes each, page id at bytes 2..3.
+pub fn dead_band_page(reply: &[u8]) -> Option<(u16, Vec<(u8, u8)>)> {
+    if reply.len() < 5 {
+        return None;
+    }
+    let page = u16::from_be_bytes([reply[2], reply[3]]);
+    let len = reply[4] as usize;
+    let data = reply.get(5..5 + len)?;
+    let mut keys = Vec::new();
+    for chunk in data.chunks(2).take(29) {
+        if chunk.len() < 2 {
+            break;
+        }
+        keys.push((chunk[0], chunk[1]));
+    }
+    Some((page, keys))
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    fn reply_with(bytes: &[(usize, u8)]) -> Vec<u8> {
+        let mut out = vec![0u8; PACKET_SIZE];
+        for (index, value) in bytes {
+            out[*index] = *value;
+        }
+        out
+    }
+
+    #[test]
+    fn poll_rate_request_matches_the_driver_bytes() {
+        let p = Read::PollRate.request();
+        assert_eq!((p[0], p[4], p[5]), (33, 1, 9));
+        assert!(Read::PollRate.matches(&reply_with(&[(0, 33), (5, 9)])));
+        assert!(!Read::PollRate.matches(&reply_with(&[(0, 33), (5, 4)])));
+    }
+
+    #[test]
+    fn poll_rate_codes_map_to_hz() {
+        for (code, hz) in [(1u8, 1_000u32), (2, 2_000), (4, 4_000), (8, 8_000)] {
+            let reply = reply_with(&[(0, 33), (5, 9), (6, code)]);
+            assert_eq!(poll_rate_hz(&reply), Some(hz));
+        }
+        assert_eq!(poll_rate_hz(&reply_with(&[(6, 3)])), None);
+    }
+
+    #[test]
+    fn sleep_timer_reads_two_big_endian_words() {
+        let reply = reply_with(&[(0, 20), (1, 2), (8, 0x00), (9, 0x3C), (10, 0x01), (11, 0x2C)]);
+        assert_eq!(sleep_timer(&reply), Some((60, 300)));
+    }
+
+    #[test]
+    fn trigger_values_follow_the_vendor_formula() {
+        // step 10 / 100 = 0.1 mm, travel (0x04<<8 | 0x00)=1024 -> 102.4 raw,
+        // actuation raw 17 -> 1.7 mm
+        let reply = reply_with(&[
+            (0, 33),
+            (4, 24),
+            (5, 4),
+            (6, 0x00),
+            (7, 10),
+            (9, 0x04),
+            (10, 17),
+        ]);
+        let values = trigger_values(&reply, false).unwrap();
+        assert!((values.quantum_mm - 0.1).abs() < 1e-9);
+        assert!((values.travel_mm - 102.4).abs() < 1e-6);
+        assert!((values.actuation_mm - 1.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dead_band_pages_decode_29_pairs() {
+        let mut reply = reply_with(&[(0, 38), (1, 0), (2, 0), (3, 4), (4, 6)]);
+        reply[5] = 3;
+        reply[6] = 7;
+        reply[7] = 5;
+        reply[8] = 9;
+        reply[9] = 1;
+        reply[10] = 2;
+        let (page, keys) = dead_band_page(&reply).unwrap();
+        assert_eq!(page, 4);
+        assert_eq!(keys, vec![(3, 7), (5, 9), (1, 2)]);
+    }
+
+    #[test]
+    fn every_request_is_read_only() {
+        for read in [Read::PollRate, Read::SleepTimer, Read::TriggerConfig, Read::DeadBand] {
+            let p = read.request();
+            let id = p[0];
+            assert!(
+                matches!(id, 20 | 33 | 38),
+                "{} uses unexpected command id {id}",
+                read.name()
+            );
+        }
+    }
+}

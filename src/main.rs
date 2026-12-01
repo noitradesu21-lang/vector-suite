@@ -133,7 +133,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
         }
         "kbprobe" => {
             let path = need_path(args)?;
-            cmd_kbprobe(&path)
+            cmd_kbprobe(&path, flag_value(args, "--read"))
         }
         "models" => cmd_models(),
         "capture-template" => {
@@ -345,13 +345,81 @@ fn hex_prefix(frame: &vector_suite::atk::Frame, bytes: usize) -> String {
         .join(" ")
 }
 
-/// Read-only Press Play keyboard probe: identification commands only.
-fn cmd_kbprobe(path: &str) -> Result<(), Failure> {
+/// Read-only Press Play keyboard probe: identification, and the configuration
+/// reads the vendor driver performs with `get*` / `read*` methods.
+fn cmd_kbprobe(path: &str, read: Option<&str>) -> Result<(), Failure> {
     use vector_suite::atk::Line;
-    use vector_suite::pp::{self, Command};
+    use vector_suite::pp::{self, Command, Read};
 
     let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
-    say!("opened {path} (read-only: identification commands only)");
+    say!("opened {path} (read-only: no setter is ever sent)");
+
+    if let Some(name) = read {
+        let which = match name {
+            "poll" | "pollrate" => Read::PollRate,
+            "sleep" => Read::SleepTimer,
+            "trigger" | "rt" => Read::TriggerConfig,
+            "deadband" | "dead" => Read::DeadBand,
+            other => {
+                return Err(Failure::Usage(format!(
+                    "unknown read {other}; use poll, sleep, trigger or deadband"
+                )))
+            }
+        };
+        let mut report = [0u8; 64];
+        report[1..].copy_from_slice(&which.request());
+        line.send(&report)
+            .map_err(|e| Failure::Io(format!("{path}: {e}")))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1_200);
+        while std::time::Instant::now() < deadline {
+            match line.recv(200) {
+                Ok(Some(reply)) => {
+                    if !which.matches(&reply) {
+                        continue;
+                    }
+                    let hex: Vec<String> = reply.iter().take(24).map(|b| format!("{b:02x}")).collect();
+                    say!("{} reply: {}", which.name(), hex.join(" "));
+                    match which {
+                        Read::PollRate => match pp::poll_rate_hz(&reply) {
+                            Some(hz) => say!("  polling rate: {hz} Hz"),
+                            None => say!("  polling rate: unrecognised code {}", reply[6]),
+                        },
+                        Read::SleepTimer => match pp::sleep_timer(&reply) {
+                            Some((sleep, standby)) => {
+                                say!("  sleep after {sleep}s, standby after {standby}s")
+                            }
+                            None => say!("  sleep timer: short reply"),
+                        },
+                        Read::TriggerConfig => {
+                            match pp::trigger_values(&reply, false) {
+                                Some(v) => say!(
+                                    "  travel {:.2} mm, actuation {:.2} mm, step {:.3} mm",
+                                    v.travel_mm,
+                                    v.actuation_mm,
+                                    v.quantum_mm
+                                ),
+                                None => say!("  trigger config: short reply"),
+                            }
+                        }
+                        Read::DeadBand => match pp::dead_band_page(&reply) {
+                            Some((page, keys)) => say!(
+                                "  dead band page {page}: {} key(s), first {:?}",
+                                keys.len(),
+                                keys.first()
+                            ),
+                            None => say!("  dead band: short reply"),
+                        },
+                    }
+                    return Ok(());
+                }
+                Ok(None) => {}
+                Err(e) => return Err(Failure::Io(format!("{path}: {e}"))),
+            }
+        }
+        say!("no reply to {} within 1.2s", which.name());
+        say!("the firmware may need a heartbeat or a different packet size first");
+        return Ok(());
+    }
 
     for command in [Command::IdentifyProduct, Command::IdentifySerialNumber] {
         let mut report = [0u8; 64];
