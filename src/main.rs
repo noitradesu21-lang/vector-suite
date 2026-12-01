@@ -44,6 +44,7 @@ USAGE:
     vector monitor --path <node>    measure report interval/rate of ANY HID device
     vector reports --path <node>    dump raw input reports (hex) from any HID device
     vector probe --path <node>      read-only ATK handshake (only devices from that table)
+    vector kbprobe --path <node>    read-only Press Play keyboard identification
     vector models                   list the device table extracted from the vendor tool
     vector capture-template         write a capture-file header to stdout
 
@@ -129,6 +130,10 @@ fn run(args: &[String]) -> Result<(), Failure> {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(5);
             cmd_reports(&path, count)
+        }
+        "kbprobe" => {
+            let path = need_path(args)?;
+            cmd_kbprobe(&path)
         }
         "models" => cmd_models(),
         "capture-template" => {
@@ -338,6 +343,67 @@ fn hex_prefix(frame: &vector_suite::atk::Frame, bytes: usize) -> String {
         .map(|b| format!("{b:02x}"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Read-only Press Play keyboard probe: identification commands only.
+fn cmd_kbprobe(path: &str) -> Result<(), Failure> {
+    use vector_suite::atk::Line;
+    use vector_suite::pp::{self, Command};
+
+    let mut line = vector_suite::backend::HidLine::open(path).map_err(Failure::Io)?;
+    say!("opened {path} (read-only: identification commands only)");
+
+    for command in [Command::IdentifyProduct, Command::IdentifySerialNumber] {
+        let mut report = [0u8; 64];
+        report[1..].copy_from_slice(&pp::packet(command));
+        if let Err(e) = line.send(&report) {
+            say!("  {:<22} send failed: {e}", command.name());
+            continue;
+        }
+        let mut answered = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+        while std::time::Instant::now() < deadline {
+            match line.recv(200) {
+                Ok(Some(reply)) => {
+                    if pp::status(&reply) != 1 {
+                        continue;
+                    }
+                    answered = true;
+                    match command {
+                        Command::IdentifyProduct => match pp::parse_product(&reply) {
+                            Some(info) => {
+                                say!("  identifyProduct        {}", info.raw);
+                                if let Some(product) = info.product {
+                                    say!("    product name: {product}");
+                                }
+                            }
+                            None => say!("  identifyProduct        unreadable payload"),
+                        },
+                        Command::IdentifySerialNumber => match pp::parse_serial(&reply) {
+                            Some(serial) => say!("  serial                 {serial}"),
+                            None => say!("  serial                 empty"),
+                        },
+                        Command::Heartbeat => {}
+                    }
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    say!("  {:<22} read failed: {e}", command.name());
+                    break;
+                }
+            }
+        }
+        if !answered {
+            say!(
+                "  {:<22} no reply (device may use a different packet size or be idle)",
+                command.name()
+            );
+        }
+    }
+    say!("\nNo write command was sent. Configuration stays closed until the");
+    say!("command semantics are captured from the vendor tool.");
+    Ok(())
 }
 
 fn cmd_models() -> Result<(), Failure> {
